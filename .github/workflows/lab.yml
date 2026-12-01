@@ -19,6 +19,6 @@ jobs:
         run: |
           git config user.name "QuantLab Bot"
           git config user.email "bot@://github.com"
-          git add STRATEGY_REPORT.md best_strategy.js
+          git add -A
           git commit -m "New strategy research report" || exit 0
           git push
