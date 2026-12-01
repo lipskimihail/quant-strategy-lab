@@ -1,26 +1,35 @@
 import fs from "fs";
 
 const ACC = JSON.parse(process.env.CF_KEYS);
-const MODELS = ["@cf/qwen/qwen2.5-coder-32b-instruct", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
+const MODELS = ["@cf/qwen/qwen2.5-coder-32b-instruct", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct"];
 
 async function ask(sys, usr) {
+  let lastErr = "";
   for (const a of ACC) {
     for (const m of MODELS) {
       try {
         const u = "https://" + "://cloudflare.com" + "/client/v4/accounts/" + a.id + "/ai/run/" + m;
         const res = await fetch(u, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + a.key },
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + a.key,
+            "User-Agent": "curl/8.5.0"
+          },
           body: JSON.stringify({ messages: [{ role: "system", content: sys }, { role: "user", content: usr }], max_tokens: 2200 })
         });
-        const d = await res.json();
+        const txt = await res.text();
+        const d = JSON.parse(txt);
         if (d.success && d.result?.response) {
           return d.result.response.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
         }
-      } catch {}
+        lastErr = "HTTP " + res.status + ": " + txt.slice(0, 150);
+      } catch (e) {
+        lastErr = e.message;
+      }
     }
   }
-  throw new Error("Cloudflare API error");
+  throw new Error(lastErr || "Cloudflare API error");
 }
 
 async function fetch2Years(sym) {
@@ -97,7 +106,7 @@ function testStrategy(code, market) {
     try {
       const code = await ask(
         "Ты Quant-инженер. Отвечай ТОЛЬКО чистым JS-кодом функции function decideSignal(c, i) без markdown и без текста.",
-        "Напиши function decideSignal(c, i) для 4h свечей c[k]={t,o,h,l,c,v}. Индекс i — последняя закрытая свеча (не смотри в i+1!). Если i<100 верни {signal:0}. Верни {signal:1|-1|0, slDist, tpDist, reason}. Комиссия 0.2% кругом, поэтому tpDist >= 2.2 * slDist. Обратная связь: " + feedback
+        "Напиши function decideSignal(c, i) для 4h свечей c.at(k)={t,o,h,l,c,v}. Индекс i — последняя закрытая свеча (не смотри в i+1!). Если i<100 верни {signal:0}. Верни {signal:1|-1|0, slDist, tpDist, reason}. Комиссия 0.2% кругом, поэтому tpDist >= 2.2 * slDist. Обратная связь: " + feedback
       );
       const res = testStrategy(code, market);
       const line = "Поколение " + step + ": Train=" + res.trainTot.toFixed(1) + "% | Blind=" + res.blindTot.toFixed(1) + "% | Сделок=" + res.blindTrades;
@@ -111,13 +120,14 @@ function testStrategy(code, market) {
       feedback = "Результат прошлой версии: " + line + ". Детали:\n" + res.details + "\nУлучши фильтрацию ложных входов в боковике, чтобы на обоих участках был плюс.";
     } catch (e) {
       log.push("Поколение " + step + ": Ошибка (" + e.message + ")");
+      if (e.message.startsWith("HTTP ")) break;
       feedback = "Была ошибка: " + e.message + ". Исправь код.";
     }
   }
 
   const report = bestRes
-    ? "# 🏆 Найдена рабочая стратегия\n\n## Итоговые показатели:\n" + bestRes.details + "\n\n## Лог эволюции (15 поколений):\n" + log.join("\n") + "\n\n## Код стратегии:\n```js\n" + bestRes.clean + "\n```"
-    : "# ⚠️ Отчёт эволюции (15 поколений)\n\nНи одна из 15 гипотез не дала одновременный плюс на 1.5 годах и 6 месяцах.\n\n## Лог попыток:\n" + log.join("\n");
+    ? "# 🏆 Найдена рабочая стратегия\n\n## Итоговые показатели:\n" + bestRes.details + "\n\n## Лог эволюции:\n" + log.join("\n") + "\n\n## Код стратегии:\n```js\n" + bestRes.clean + "\n```"
+    : "# ⚠️ Отчёт эволюции\n\n## Лог попыток:\n" + log.join("\n");
 
   fs.writeFileSync("STRATEGY_REPORT.md", report);
   console.log("✅ Готово!");
